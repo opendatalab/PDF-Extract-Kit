@@ -1,3 +1,5 @@
+from contextlib import ExitStack, closing
+
 import torch
 
 from PIL import Image
@@ -23,6 +25,8 @@ class TableParsingStructEqTable:
         self.lmdeploy = config.get('lmdeploy', False)
         self.flash_attn = config.get('flash_attn', True)
         self.batch_size = config.get('batch_size', 1)
+        if type(self.batch_size) is not int or self.batch_size <= 0:
+            raise ValueError("batch_size must be a positive integer.")
         self.default_format = config.get('output_format', 'latex')
 
         # Load the StructEqTable model
@@ -35,18 +39,17 @@ class TableParsingStructEqTable:
             batch_size=self.batch_size,
         ).cuda()
 
-    def predict(self, images, result_path, output_format=None, **kwargs):        
-
-        load_images = [Image.open(image_path) for image_path in images]
-
+    def predict(self, images, result_path, output_format=None, **kwargs):
         if output_format is None:
             output_format = self.default_format
-        else:
-            if output_format not in ['latex', 'markdown', 'html']:
-                raise ValueError(f"Output format {output_format} is not supported.")
+        elif output_format not in ['latex', 'markdown', 'html']:
+            raise ValueError(f"Output format {output_format} is not supported.")
 
-        results = self.model(
-            load_images, output_format=output_format
-        )
+        results = []
+        for start in range(0, len(images), self.batch_size):
+            paths = images[start:start + self.batch_size]
+            with ExitStack() as stack:
+                batch = [stack.enter_context(closing(Image.open(path))) for path in paths]
+                results.extend(self.model(batch, output_format=output_format))
 
         return results
